@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minara X402 Sign — langsung</title>
+<style>
+  body { background:#0b1220; color:#e8eef7; font-family: system-ui, -apple-system, sans-serif; margin:0; padding:16px; }
+  .card { background:#131c2e; border:1px solid #26324a; border-radius:12px; padding:16px; margin-bottom:14px; }
+  h1 { font-size:19px; margin:0 0 6px; }
+  h2 { font-size:16px; margin:0 0 8px; }
+  p, li { font-size:14px; line-height:1.55; }
+  .warn { background:#2a2113; border:1px solid #8a6d1b; }
+  .warn b { color:#f5c542; }
+  .ok { background:#12261c; border:1px solid #2c7a4b; }
+  code, .mono { font-family: ui-monospace, monospace; font-size:12.5px; word-break: break-all; }
+  button { width:100%; padding:14px; border:0; border-radius:10px; font-size:16px; font-weight:700; cursor:pointer; }
+  #connectBtn { background:#2f80ed; color:#fff; }
+  #signBtn { background:#2f80ed; color:#fff; }
+  #signBtn:disabled { background:#274a7a; color:#9db4d6; cursor:not-allowed; }
+  #retryBtn { background:#1c2942; color:#cfe0f5; margin-top:10px; }
+  textarea { width:100%; box-sizing:border-box; background:#0b1220; color:#cfe0f5; border:1px solid #26324a; border-radius:8px; padding:10px; font-family:ui-monospace,monospace; font-size:12px; }
+  label { font-size:13px; color:#9db4d6; display:block; margin:12px 0 4px; }
+  .kv { display:flex; justify-content:space-between; gap:10px; font-size:14px; padding:5px 0; border-bottom:1px solid #1e2a40; }
+  .kv b { text-align:right; word-break:break-all; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Minara X402 — Tanda Tangan Otorisasi</h1>
+  <p>Halaman ini <b>langsung</b> (bukan di dalam bingkai). Buka dari browser di dalam aplikasi MetaMask.</p>
+  <div class="kv"><span>Dari</span><b class="mono">0x154D…4865</b></div>
+  <div class="kv"><span>Ke (Minara)</span><b class="mono">0xCF58…5fbB</b></div>
+  <div class="kv"><span>Jumlah</span><b>0,20 USDC</b></div>
+  <div class="kv"><span>Jaringan</span><b>Base (8453)</b></div>
+  <div class="kv"><span>Jenis</span><b>TransferWithAuthorization (EIP-3009)</b></div>
+</div>
+
+<div class="card warn">
+  <p><b>Periksa sebelum tanda tangan:</b> di popup MetaMask, pastikan penerima sama dengan alamat Minara di atas dan jumlahnya <b>0,20 USDC</b>. Tanda tangan ini <b>off-chain</b> — tidak ada gas, tidak ada dana yang bergerak. Tanda tangan cuma bukti otorisasi sekali pakai yang dipakai buat ngetes apakah server Minara ngecek ulang pembayaran. Halaman ini <b>tidak pernah</b> meminta seed phrase atau private key — jangan pernah membagikannya ke siapa pun atau halaman mana pun.</p>
+</div>
+
+<div class="card">
+  <h2>Hubungkan &amp; tanda tangan</h2>
+  <div id="statusBox" class="card" style="margin-bottom:12px;"><span id="statusText">Mencari wallet…</span></div>
+  <button id="connectBtn">Hubungkan MetaMask</button>
+  <button id="retryBtn">Coba Deteksi Lagi</button>
+  <div id="connectedBox" class="card ok" style="display:none; margin-top:12px;">
+    Terhubung: <span class="mono" id="acctText"></span><br>
+    Jaringan: <span id="chainText"></span>
+  </div>
+  <button id="signBtn" disabled style="margin-top:12px;">Tanda Tangani Otorisasi</button>
+  <p style="color:#9db4d6; font-size:13px;">Tanda tangan berlaku 5 menit sejak tombol ditekan (nonce acak baru dibuat setiap kali). Kalau kedaluwarsa sebelum dipakai, cukup tanda tangan lagi.</p>
+</div>
+
+<div class="card" id="resultCard" style="display:none;">
+  <h2>Hasil tanda tangan — salin semuanya</h2>
+  <label>Signature (65 byte)</label>
+  <textarea id="sigOut" rows="3" readonly></textarea>
+  <label>validBefore (unix)</label>
+  <textarea id="vbOut" rows="1" readonly></textarea>
+  <label>nonce (bytes32)</label>
+  <textarea id="nonceOut" rows="2" readonly></textarea>
+  <label>validAfter</label>
+  <textarea id="vaOut" rows="1" readonly>0</textarea>
+  <label>Message lengkap (JSON)</label>
+  <textarea id="msgOut" rows="12" readonly></textarea>
+  <p style="color:#9db4d6;">Kirim semua isi kotak di atas ke Budak Asep.</p>
+</div>
+
+<script>
+const FROM = "0x154Db555505027e9962C4Af411175285f2234865";
+const TO = "0xCF5815e9063FA0b04Be0Cb5C1DB583eeF9ef5fbB";
+const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const VALUE = "200000";
+const CHAIN_ID_HEX = "0x2105";
+const CHAIN_ID_DEC = 8453;
+
+let provider = null;
+let account = null;
+
+const statusText = document.getElementById("statusText");
+const connectBtn = document.getElementById("connectBtn");
+const retryBtn = document.getElementById("retryBtn");
+const signBtn = document.getElementById("signBtn");
+const connectedBox = document.getElementById("connectedBox");
+
+function setStatus(t) { statusText.textContent = t; }
+
+function pickProvider() {
+  if (window.ethereum) {
+    if (Array.isArray(window.ethereum.providers)) {
+      const mm = window.ethereum.providers.find(p => p.isMetaMask);
+      if (mm) return mm;
+      return window.ethereum.providers[0];
+    }
+    return window.ethereum;
+  }
+  return null;
+}
+
+function detect() {
+  const p = pickProvider();
+  if (p) {
+    provider = p;
+    setStatus("Wallet terdeteksi. Ketuk Hubungkan MetaMask.");
+    attachListeners();
+    return true;
+  }
+  setStatus("Wallet belum terdeteksi — lagi dicari ulang. Pastikan halaman ini dibuka dari browser di dalam aplikasi MetaMask dan MetaMask tidak terkunci.");
+  return false;
+}
+
+function attachListeners() {
+  if (!provider || provider._asepAttached) return;
+  provider._asepAttached = true;
+  if (provider.on) {
+    provider.on("accountsChanged", (accs) => { if (accs && accs[0]) onConnected(accs[0]); });
+    provider.on("chainChanged", () => { updateChain(); });
+  }
+}
+
+async function updateChain() {
+  if (!provider) return;
+  try {
+    const cid = await provider.request({ method: "eth_chainId" });
+    document.getElementById("chainText").textContent =
+      cid === CHAIN_ID_HEX ? "Base (8453)" : ("Chain " + cid + " — BUKAN Base, pindah dulu");
+  } catch (e) { /* abaikan */ }
+}
+
+async function onConnected(acc) {
+  account = acc;
+  document.getElementById("acctText").textContent = acc;
+  connectedBox.style.display = "block";
+  await updateChain();
+  if (acc.toLowerCase() !== FROM.toLowerCase()) {
+    setStatus("Akun yang terhubung BUKAN 0x154D… — ganti akun ke 0x154D… di MetaMask lalu hubungkan lagi.");
+    signBtn.disabled = true;
+    return;
+  }
+  setStatus("Siap tanda tangan.");
+  signBtn.disabled = false;
+}
+
+async function connect() {
+  if (!provider) {
+    if (!detect()) { setStatus("Wallet belum terdeteksi. Buka halaman ini dari browser di dalam aplikasi MetaMask, pastikan MetaMask tidak terkunci, lalu ketuk lagi."); return; }
+  }
+  try {
+    const accs = await provider.request({ method: "eth_requestAccounts" });
+    if (accs && accs[0]) {
+      const cid = await provider.request({ method: "eth_chainId" });
+      if (cid !== CHAIN_ID_HEX) {
+        try {
+          await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: CHAIN_ID_HEX }] });
+        } catch (e) {
+          setStatus("Jaringan bukan Base. Pindah ke Base di MetaMask lalu hubungkan lagi.");
+          return;
+        }
+      }
+      await onConnected(accs[0]);
+    }
+  } catch (e) {
+    setStatus("Gagal menghubungkan: " + (e && e.message ? e.message : e));
+  }
+}
+
+function randomNonce() {
+  const b = new Uint8Array(32);
+  crypto.getRandomValues(b);
+  return "0x" + Array.from(b).map(x => x.toString(16).padStart(2, "0")).join("");
+}
+
+async function sign() {
+  if (!provider || !account) { setStatus("Hubungkan wallet dulu."); return; }
+  const validBefore = Math.floor(Date.now() / 1000) + 300;
+  const nonce = randomNonce();
+  const domain = { name: "USD Coin", version: "2", chainId: CHAIN_ID_DEC, verifyingContract: USDC };
+  const types = {
+    EIP712Domain: [
+      { name: "name", type: "string" },
+      { name: "version", type: "string" },
+      { name: "chainId", type: "uint256" },
+      { name: "verifyingContract", type: "address" }
+    ],
+    TransferWithAuthorization: [
+      { name: "from", type: "address" },
+      { name: "to", type: "address" },
+      { name: "value", type: "uint256" },
+      { name: "validAfter", type: "uint256" },
+      { name: "validBefore", type: "uint256" },
+      { name: "nonce", type: "bytes32" }
+    ]
+  };
+  const message = { from: FROM, to: TO, value: VALUE, validAfter: "0", validBefore: String(validBefore), nonce: nonce };
+  const payload = JSON.stringify({ domain, message, primaryType: "TransferWithAuthorization", types });
+  try {
+    setStatus("Menunggu tanda tangan di MetaMask… periksa penerima (0xCF58…) dan jumlah (0,20 USDC) di popup.");
+    const sig = await provider.request({ method: "eth_signTypedData_v4", params: [account, payload] });
+    document.getElementById("sigOut").value = sig;
+    document.getElementById("vbOut").value = String(validBefore);
+    document.getElementById("nonceOut").value = nonce;
+    document.getElementById("msgOut").value = JSON.stringify({ domain, message, primaryType: "TransferWithAuthorization", types }, null, 2);
+    document.getElementById("resultCard").style.display = "block";
+    setStatus("Berhasil ditandatangani. Salin semua kotak di bawah dan kirim ke Budak Asep.");
+    document.getElementById("resultCard").scrollIntoView();
+  } catch (e) {
+    setStatus("Tanda tangan dibatalkan / gagal: " + (e && e.message ? e.message : e));
+  }
+}
+
+connectBtn.addEventListener("click", connect);
+retryBtn.addEventListener("click", () => { detect(); });
+signBtn.addEventListener("click", sign);
+window.addEventListener("ethereum#initialized", detect);
+window.addEventListener("eip6963:announceProvider", detect);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) detect(); });
+window.addEventListener("focus", detect);
+detect();
+let tries = 0;
+const iv = setInterval(() => { if (detect() || ++tries > 75) clearInterval(iv); }, 200);
+setInterval(detect, 1500);
+</script>
+</body>
+</html>
